@@ -196,7 +196,7 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
   <div class="sub">Thailand · Est. 2007 · RRR</div>
   <div style="font-size:10px;color:var(--dim);letter-spacing:1px;text-transform:uppercase;text-align:center;margin-bottom:10px">Officers &amp; Admin only</div>
   <div id="lbl">Enter 4-Digit PIN</div>
-  <div style="font-size:9px;color:var(--gold);text-align:center;margin-top:2px">v3.71</div>
+  <div style="font-size:9px;color:var(--gold);text-align:center;margin-top:2px">v3.72</div>
   <div class="pdots"><div class="pd" id="d0"></div><div class="pd" id="d1"></div><div class="pd" id="d2"></div><div class="pd" id="d3"></div></div>
   <div class="pgrid">
     <button class="pb" onclick="pp('1')">1</button><button class="pb" onclick="pp('2')">2</button><button class="pb" onclick="pp('3')">3</button>
@@ -5497,6 +5497,88 @@ window.m54RecordRefund=function(tabId){if(isReadOnly()){blockedReadOnly();return
   window.openEditTab=function(id){oldEditTab(id);var t=(D.tabs||[]).find(function(x){return x.id===id;});if(t)m71SetSelection(t.responsibleMemberName||t.memberName,t.responsibleMemberId||t.memberId);};
   var oldEditPaid=window.m54EditPaidSale;
   window.m54EditPaidSale=function(id){oldEditPaid(id);var t=(D.transactions||[]).find(function(x){return x.id===id;});if(t)m71SetSelection(t.responsibleMemberName,t.responsibleMemberId);};
+})();
+</script>
+
+
+
+<script>
+// v3.72 - link application logins to club-member records without merging
+// the two record types or rewriting any historical transaction data.
+(function(){
+  function m72Member(id){return (D.members||[]).find(function(m){return m.id===id;})||null;}
+  function m72Esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+  function m72EnsureLinkField(){
+    var old=document.getElementById('usr-old');if(!old)return null;
+    var sel=document.getElementById('usr-linked-member');if(sel)return sel;
+    old.insertAdjacentHTML('beforebegin','<div class="fg" id="usr-linked-member-wrap"><label for="usr-linked-member">Linked Club Member <span style="font-size:10px;color:var(--muted)">(optional)</span></label><select id="usr-linked-member"><option value="">— Not linked —</option></select><div style="font-size:10px;color:var(--muted);margin-top:4px">Links this app login to an existing club-member record. Login PIN and access permissions remain separate.</div></div>');
+    return document.getElementById('usr-linked-member');
+  }
+  function m72PopulateLink(currentPin,selectedId){
+    var sel=m72EnsureLinkField();if(!sel)return;
+    var used={};Object.keys(D.users||{}).forEach(function(pin){if(pin!==currentPin&&D.users[pin]&&D.users[pin].linkedMemberId)used[D.users[pin].linkedMemberId]=D.users[pin].name||'another app user';});
+    var members=(D.members||[]).slice().sort(function(a,b){return String(a.name||'').localeCompare(String(b.name||''));});
+    sel.innerHTML='<option value="">— Not linked —</option>'+members.map(function(m){var suffix=m.status==='inactive'?' (inactive)':m.status==='prospect'?' (prospect)':m.status==='supporter'?' (supporter)':'';var taken=used[m.id];return '<option value="'+m72Esc(m.id)+'" '+(taken?'disabled':'')+'>'+m72Esc(m.name||'Unnamed member')+m72Esc(suffix)+(taken?' — linked to '+m72Esc(taken):'')+'</option>';}).join('');
+    sel.value=selectedId||'';
+  }
+  var oldAdd=window.openAddUserModal;
+  window.openAddUserModal=function(){oldAdd();m72PopulateLink('', '');};
+  var oldEdit=window.editUser;
+  window.editUser=function(pin){oldEdit(pin);var u=D.users&&D.users[pin];m72PopulateLink(pin,u&&u.linkedMemberId||'');};
+  window.saveUser=function(){
+    if(isReadOnly()){blockedReadOnly();return;}
+    var name=document.getElementById('usr-name').value.trim();
+    var pin=String(document.getElementById('usr-pin').value).trim();
+    if(!name||!pin){alert('Name and PIN required');return;}
+    if(!/^\d{4}$/.test(pin)){alert('PIN must be exactly 4 digits');return;}
+    var role=document.getElementById('usr-role').value;
+    if(role==='admin'&&_usrReadOnly){alert('Admins cannot be set to Read-Only.');return;}
+    var old=document.getElementById('usr-old').value;
+    if(pin!==old&&D.users[pin]){alert('That PIN is already in use.');return;}
+    var linkEl=document.getElementById('usr-linked-member');
+    var linkedMemberId=linkEl?linkEl.value:'';
+    if(linkedMemberId&&!m72Member(linkedMemberId)){alert('The selected club member no longer exists. Please select again.');return;}
+    if(linkedMemberId&&Object.keys(D.users||{}).some(function(k){return k!==old&&D.users[k]&&D.users[k].linkedMemberId===linkedMemberId;})){alert('That club member is already linked to another application user.');return;}
+    var previous=(old&&D.users[old])?D.users[old]:{};
+    var updated=Object.assign({},previous,{name:name,role:role,readOnly:_usrReadOnly,linkedMemberId:linkedMemberId});
+    if(old&&old!==pin)delete D.users[old];
+    D.users[pin]=updated;
+    if(old===CU.pin||pin===CU.pin){CU=Object.assign({},updated,{pin:pin});applyReadOnlyUI();}
+    audit('USER_SAVE','Saved application user '+name,undefined,{role:role,linkedMemberId:linkedMemberId||null});
+    save();closeM('mo-user');renderSettings();
+  };
+  // PIN changes retain all user properties, including the optional member link.
+  window.changePin=function(){
+    var o=document.getElementById('cp-old').value.trim(),n=document.getElementById('cp-new').value.trim(),c=document.getElementById('cp-conf').value.trim();
+    if(!o||!n||!c){alert('Fill in all fields');return;}
+    if(o!==CU.pin){alert('Current PIN is incorrect');return;}
+    if(!/^\d{4}$/.test(n)){alert('PIN must be exactly 4 digits');return;}
+    if(n!==c){alert('New PINs do not match');return;}
+    if(D.users[n]&&n!==CU.pin){alert('That PIN is already in use');return;}
+    var user=Object.assign({},D.users[CU.pin]||CU);delete D.users[CU.pin];D.users[n]=user;CU=Object.assign({},user,{pin:n});
+    save();['cp-old','cp-new','cp-conf'].forEach(function(id){document.getElementById(id).value='';});alert('PIN changed!');
+  };
+  // Do not allow deleting a member record while an app login points to it.
+  window.deleteMember=function(){
+    if(isReadOnly()){blockedReadOnly();return;}
+    var id=document.getElementById('mem-id').value;if(!id||!CU||CU.role!=='admin')return;
+    var linked=Object.keys(D.users||{}).filter(function(pin){return D.users[pin]&&D.users[pin].linkedMemberId===id;});
+    if(linked.length){alert('This member is linked to an application user. Unlink that user in More → Settings → App Users before deleting the member.');return;}
+    if(!confirm('Delete member?'))return;D.members=D.members.filter(function(m){return m.id!==id;});save();closeM('mo-member');renderMembers();
+  };
+  // Add the linked member as a selectable responsible person. It is appended
+  // rather than prepended so legacy edit forms keep their previous fallback.
+  function m72EnsureResponsibleOption(selectDefault){
+    var sel=document.getElementById('sale-tab-member');if(!sel||!CU)return;
+    var m=m72Member(CU.linkedMemberId);if(!m)return;
+    var existing=Array.from(sel.options).find(function(o){return o.value===m.id;});
+    if(!existing){var op=document.createElement('option');op.value=m.id;op.textContent=m.name+' (linked club member)';sel.appendChild(op);}
+    if(selectDefault)sel.value=m.id;
+  }
+  var oldBuild=window.m54BuildModal;
+  window.m54BuildModal=function(title,kind){oldBuild(title,kind);m72EnsureResponsibleOption(false);};
+  var oldOpenSale=window.openSaleModal;
+  window.openSaleModal=function(){oldOpenSale();m72EnsureResponsibleOption(true);};
 })();
 </script>
 
